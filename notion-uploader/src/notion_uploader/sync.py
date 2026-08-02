@@ -16,6 +16,7 @@ HEADING_PATTERN = re.compile(r"^(#{1,3})\s+(.+)$")
 NUMBERED_PATTERN = re.compile(r"^\d+[.)]\s+(.+)$")
 TODO_PATTERN = re.compile(r"^[-*+]\s+\[(?P<checked>[ xX])]\s+(.+)$")
 BULLET_PATTERN = re.compile(r"^[-*+]\s+(.+)$")
+TABLE_ROW_PATTERN = re.compile(r"^\s*\|.*\|\s*$")
 LINK_PATTERN = re.compile(r"\[([^]]+)]\((https?://[^)]+)\)")
 INLINE_PATTERN = re.compile(r"(`[^`]+`|\*\*[^*]+\*\*|(?<!\*)\*[^*]+\*(?!\*)|\[[^]]+]\(https?://[^)]+\))")
 
@@ -40,6 +41,8 @@ class SyncPlan:
 
 
 class MarkdownToNotion:
+    _MAX_LIST_DEPTH = 2
+
     def __init__(self, source_root: Path) -> None:
         self._source_root = source_root.resolve()
 
@@ -51,6 +54,7 @@ class MarkdownToNotion:
         result: list[dict[str, Any] | ImageReference] = []
         paragraph: list[str] = []
         code_lines: list[str] | None = None
+        list_stack: list[tuple[int, dict[str, Any]]] = []
 
         def flush_paragraph() -> None:
             if paragraph:
@@ -59,12 +63,31 @@ class MarkdownToNotion:
                     result.extend(self._text_blocks("paragraph", text))
                 paragraph.clear()
 
-        for line in lines:
+        def append_list_blocks(blocks: list[dict[str, Any]], indent: int) -> None:
+            for block in blocks:
+                while list_stack and indent <= list_stack[-1][0]:
+                    list_stack.pop()
+
+                if list_stack and len(list_stack) > self._MAX_LIST_DEPTH:
+                    list_stack.pop()
+
+                if list_stack:
+                    parent = list_stack[-1][1]
+                    parent[parent["type"]].setdefault("children", []).append(block)
+                else:
+                    result.append(block)
+                list_stack.append((indent, block))
+
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            index += 1
             stripped = line.strip()
             if stripped.startswith("<!--") or stripped.endswith("-->"):
                 continue
             if stripped.startswith("```"):
                 flush_paragraph()
+                list_stack.clear()
                 if code_lines is None:
                     code_lines = []
                 else:
@@ -78,6 +101,48 @@ class MarkdownToNotion:
                 flush_paragraph()
                 continue
 
+            if TABLE_ROW_PATTERN.match(line):
+                table_lines = [line]
+                while index < len(lines) and TABLE_ROW_PATTERN.match(lines[index]):
+                    table_lines.append(lines[index])
+                    index += 1
+                table = self._table_block(table_lines)
+                if table is not None:
+                    flush_paragraph()
+                    list_stack.clear()
+                    result.append(table)
+                    continue
+
+            indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+            todo_match = TODO_PATTERN.match(stripped)
+            if todo_match:
+                flush_paragraph()
+                append_list_blocks(
+                    self._todo_blocks(
+                        todo_match.group(2),
+                        checked=todo_match.group("checked").casefold() == "x",
+                    ),
+                    indent,
+                )
+                continue
+            bullet_match = BULLET_PATTERN.match(stripped)
+            if bullet_match:
+                flush_paragraph()
+                append_list_blocks(
+                    self._text_blocks("bulleted_list_item", bullet_match.group(1)),
+                    indent,
+                )
+                continue
+            numbered_match = NUMBERED_PATTERN.match(stripped)
+            if numbered_match:
+                flush_paragraph()
+                append_list_blocks(
+                    self._text_blocks("numbered_list_item", numbered_match.group(1)),
+                    indent,
+                )
+                continue
+
+            list_stack.clear()
             image_match = IMAGE_PATTERN.match(stripped)
             if image_match:
                 flush_paragraph()
@@ -95,26 +160,6 @@ class MarkdownToNotion:
                 flush_paragraph()
                 level = len(heading_match.group(1))
                 result.extend(self._text_blocks(f"heading_{level}", heading_match.group(2)))
-                continue
-            todo_match = TODO_PATTERN.match(stripped)
-            if todo_match:
-                flush_paragraph()
-                result.extend(
-                    self._todo_blocks(
-                        todo_match.group(2),
-                        checked=todo_match.group("checked").casefold() == "x",
-                    )
-                )
-                continue
-            bullet_match = BULLET_PATTERN.match(stripped)
-            if bullet_match:
-                flush_paragraph()
-                result.extend(self._text_blocks("bulleted_list_item", bullet_match.group(1)))
-                continue
-            numbered_match = NUMBERED_PATTERN.match(stripped)
-            if numbered_match:
-                flush_paragraph()
-                result.extend(self._text_blocks("numbered_list_item", numbered_match.group(1)))
                 continue
             if stripped.startswith("> "):
                 flush_paragraph()
@@ -154,6 +199,47 @@ class MarkdownToNotion:
                 },
             }
             for chunk in chunks
+        ]
+
+    def _table_block(self, lines: list[str]) -> dict[str, Any] | None:
+        rows = [self._split_table_row(line) for line in lines]
+        if len(rows) < 2 or not all(
+            re.fullmatch(r":?-{3,}:?", cell.replace(" ", ""))
+            for cell in rows[1]
+        ):
+            return None
+
+        width = max(len(row) for row in rows)
+        content_rows = [rows[0], *rows[2:]]
+        children = []
+        for row in content_rows:
+            padded = [*row, *([""] * (width - len(row)))]
+            children.append(
+                {
+                    "object": "block",
+                    "type": "table_row",
+                    "table_row": {
+                        "cells": [self._rich_text(cell) for cell in padded],
+                    },
+                }
+            )
+        return {
+            "object": "block",
+            "type": "table",
+            "table": {
+                "table_width": width,
+                "has_column_header": True,
+                "has_row_header": False,
+                "children": children,
+            },
+        }
+
+    @staticmethod
+    def _split_table_row(line: str) -> list[str]:
+        content = line.strip()[1:-1]
+        return [
+            cell.replace(r"\|", "|").strip()
+            for cell in re.split(r"(?<!\\)\|", content)
         ]
 
     @staticmethod

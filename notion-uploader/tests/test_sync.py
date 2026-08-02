@@ -45,6 +45,63 @@ def test_markdown_parser_converts_checklists_to_notion_todos(tmp_path: Path):
     assert items[1]["to_do"]["checked"] is True
 
 
+def test_markdown_parser_preserves_nested_lists_across_blank_lines(tmp_path: Path):
+    note = tmp_path / "Databricks.md"
+    note.write_text(
+        "# Databricks\n\n"
+        "- Delta Lake\n\n"
+        "  - ACID transactions\n\n"
+        "    - Atomicity\n\n"
+        "      - Deeper detail is capped at the supported depth\n\n"
+        "- Unity Catalog\n",
+        encoding="utf-8",
+    )
+
+    items = MarkdownToNotion(tmp_path).parse(note)
+
+    assert len(items) == 2
+    delta = items[0]["bulleted_list_item"]
+    acid = delta["children"][0]["bulleted_list_item"]
+    assert acid["rich_text"][0]["text"]["content"] == "ACID transactions"
+    assert len(acid["children"]) == 2
+    assert (
+        acid["children"][0]["bulleted_list_item"]["rich_text"][0]["text"]["content"]
+        == "Atomicity"
+    )
+    assert (
+        acid["children"][1]["bulleted_list_item"]["rich_text"][0]["text"]["content"]
+        == "Deeper detail is capped at the supported depth"
+    )
+    assert (
+        items[1]["bulleted_list_item"]["rich_text"][0]["text"]["content"]
+        == "Unity Catalog"
+    )
+
+
+def test_markdown_parser_converts_markdown_tables_to_notion_tables(tmp_path: Path):
+    note = tmp_path / "Databricks.md"
+    note.write_text(
+        "# Databricks\n\n"
+        "| Command | Purpose |\n"
+        "| --- | --- |\n"
+        "| OPTIMIZE | Compact files |\n"
+        "| VACUUM | Remove old files |\n",
+        encoding="utf-8",
+    )
+
+    items = MarkdownToNotion(tmp_path).parse(note)
+
+    assert len(items) == 1
+    table = items[0]["table"]
+    assert table["table_width"] == 2
+    assert table["has_column_header"] is True
+    assert len(table["children"]) == 3
+    assert (
+        table["children"][1]["table_row"]["cells"][0][0]["text"]["content"]
+        == "OPTIMIZE"
+    )
+
+
 def test_plan_is_idempotent_when_manifest_fingerprint_matches(tmp_path: Path):
     note = tmp_path / "Note.md"
     note.write_text("# Note\n\nContent\n", encoding="utf-8")
