@@ -102,6 +102,25 @@ def test_markdown_parser_converts_markdown_tables_to_notion_tables(tmp_path: Pat
     )
 
 
+def test_markdown_parser_splits_tables_over_notion_row_limit(tmp_path: Path):
+    note = tmp_path / "French.md"
+    rows = "".join(f"| term {index} | meaning {index} |\n" for index in range(102))
+    note.write_text(
+        "# French\n\n| Term | Meaning |\n| --- | --- |\n" + rows,
+        encoding="utf-8",
+    )
+
+    items = MarkdownToNotion(tmp_path).parse(note)
+
+    assert len(items) == 2
+    assert len(items[0]["table"]["children"]) == 100
+    assert len(items[1]["table"]["children"]) == 4
+    assert (
+        items[1]["table"]["children"][0]["table_row"]["cells"][0][0]["text"]["content"]
+        == "Term"
+    )
+
+
 def test_markdown_parser_removes_extraction_escape_characters(tmp_path: Path):
     note = tmp_path / "Databricks.md"
     note.write_text(

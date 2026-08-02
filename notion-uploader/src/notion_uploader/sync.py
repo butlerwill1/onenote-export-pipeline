@@ -107,11 +107,11 @@ class MarkdownToNotion:
                 while index < len(lines) and TABLE_ROW_PATTERN.match(lines[index]):
                     table_lines.append(lines[index])
                     index += 1
-                table = self._table_block(table_lines)
-                if table is not None:
+                tables = self._table_blocks(table_lines)
+                if tables is not None:
                     flush_paragraph()
                     list_stack.clear()
-                    result.append(table)
+                    result.extend(tables)
                     continue
 
             indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
@@ -202,7 +202,7 @@ class MarkdownToNotion:
             for chunk in chunks
         ]
 
-    def _table_block(self, lines: list[str]) -> dict[str, Any] | None:
+    def _table_blocks(self, lines: list[str]) -> list[dict[str, Any]] | None:
         rows = [self._split_table_row(line) for line in lines]
         if len(rows) < 2 or not all(
             re.fullmatch(r":?-{3,}:?", cell.replace(" ", ""))
@@ -211,29 +211,39 @@ class MarkdownToNotion:
             return None
 
         width = max(len(row) for row in rows)
-        content_rows = [rows[0], *rows[2:]]
-        children = []
-        for row in content_rows:
-            padded = [*row, *([""] * (width - len(row)))]
-            children.append(
+        header = rows[0]
+        data_rows = rows[2:]
+        chunks = [
+            data_rows[index : index + 99]
+            for index in range(0, len(data_rows), 99)
+        ] or [[]]
+        tables = []
+        for chunk in chunks:
+            children = []
+            for row in [header, *chunk]:
+                padded = [*row, *([""] * (width - len(row)))]
+                children.append(
+                    {
+                        "object": "block",
+                        "type": "table_row",
+                        "table_row": {
+                            "cells": [self._rich_text(cell) for cell in padded],
+                        },
+                    }
+                )
+            tables.append(
                 {
                     "object": "block",
-                    "type": "table_row",
-                    "table_row": {
-                        "cells": [self._rich_text(cell) for cell in padded],
+                    "type": "table",
+                    "table": {
+                        "table_width": width,
+                        "has_column_header": True,
+                        "has_row_header": False,
+                        "children": children,
                     },
                 }
             )
-        return {
-            "object": "block",
-            "type": "table",
-            "table": {
-                "table_width": width,
-                "has_column_header": True,
-                "has_row_header": False,
-                "children": children,
-            },
-        }
+        return tables
 
     @staticmethod
     def _split_table_row(line: str) -> list[str]:
