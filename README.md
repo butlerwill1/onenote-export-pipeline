@@ -99,3 +99,18 @@ pytest
 ```
 
 The test suite focuses on the deterministic parts of the pipeline: HTML parsing, markdown conversion, and file writing.
+
+## ChatGPT silver-layer conversion
+
+An extracted ChatGPT account export can be converted into one readable, lossless Markdown
+record per conversation. Binary attachments are restored into a shared asset directory,
+alternate response branches are retained, and each Markdown note embeds its exact source
+conversation object for forward-compatible preservation.
+
+```bash
+chatgpt-export chatgpt-download --output-dir knowledge/ChatGPT --overwrite
+```
+
+The raw account export may contain private conversations and account information. Keep it
+outside version control; the conventional `chatgpt-download/` directory is ignored by this
+repository.
