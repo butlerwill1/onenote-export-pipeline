@@ -149,6 +149,8 @@ def structural_cleanup(text: str, title: str) -> str:
             continue
         if not in_code:
             line = redact_line(line)
+            line = re.sub(r"^\s*[•·▪◦‣]\s*", "- ", line)
+            line = re.sub(r"^\s*[oO]\s{2,}", "- ", line)
             stripped = line.strip()
             if re.fullmatch(r"[-*+]\s*", stripped):
                 continue
