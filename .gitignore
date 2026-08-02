@@ -13,6 +13,9 @@ output/
 cleaned-samples/
 cleaned-with-images/
 
+# Private source exports
+chatgpt-download/
+
 # Python bytecode and caches
 __pycache__/
 *.py[cod]
