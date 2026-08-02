@@ -102,6 +102,28 @@ def test_markdown_parser_converts_markdown_tables_to_notion_tables(tmp_path: Pat
     )
 
 
+def test_markdown_parser_removes_extraction_escape_characters(tmp_path: Path):
+    note = tmp_path / "Databricks.md"
+    note.write_text(
+        "# Databricks\n\n"
+        "Use sales\\_bronze when CPU is \\> 80% and return \\[1,2,3\\].\n\n"
+        "```\nSELECT sales\\_bronze WHERE utilisation \\> 80\n```\n",
+        encoding="utf-8",
+    )
+
+    items = MarkdownToNotion(tmp_path).parse(note)
+
+    paragraph_text = "".join(
+        item["text"]["content"]
+        for item in items[0]["paragraph"]["rich_text"]
+    )
+    assert paragraph_text == "Use sales_bronze when CPU is > 80% and return [1,2,3]."
+    assert (
+        items[1]["code"]["rich_text"][0]["text"]["content"]
+        == "SELECT sales_bronze WHERE utilisation > 80"
+    )
+
+
 def test_plan_is_idempotent_when_manifest_fingerprint_matches(tmp_path: Path):
     note = tmp_path / "Note.md"
     note.write_text("# Note\n\nContent\n", encoding="utf-8")

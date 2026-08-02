@@ -19,6 +19,7 @@ BULLET_PATTERN = re.compile(r"^[-*+]\s+(.+)$")
 TABLE_ROW_PATTERN = re.compile(r"^\s*\|.*\|\s*$")
 LINK_PATTERN = re.compile(r"\[([^]]+)]\((https?://[^)]+)\)")
 INLINE_PATTERN = re.compile(r"(`[^`]+`|\*\*[^*]+\*\*|(?<!\*)\*[^*]+\*(?!\*)|\[[^]]+]\(https?://[^)]+\))")
+MARKDOWN_ESCAPE_PATTERN = re.compile(r"\\(_|[^\w\s])")
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,19 +243,25 @@ class MarkdownToNotion:
             for cell in re.split(r"(?<!\\)\|", content)
         ]
 
-    @staticmethod
-    def _code_block(text: str) -> dict[str, Any]:
+    @classmethod
+    def _code_block(cls, text: str) -> dict[str, Any]:
         return {
             "object": "block",
             "type": "code",
             "code": {
                 "language": "plain text",
-                "rich_text": [{"type": "text", "text": {"content": text[:2000]}}],
+                "rich_text": [
+                    {
+                        "type": "text",
+                        "text": {"content": cls._unescape_markdown(text)[:2000]},
+                    }
+                ],
             },
         }
 
-    @staticmethod
-    def _rich_text(text: str) -> list[dict[str, Any]]:
+    @classmethod
+    def _rich_text(cls, text: str) -> list[dict[str, Any]]:
+        text = cls._unescape_markdown(text)
         output: list[dict[str, Any]] = []
         position = 0
         for match in INLINE_PATTERN.finditer(text):
@@ -287,6 +294,10 @@ class MarkdownToNotion:
         if position < len(text):
             output.append({"type": "text", "text": {"content": text[position:]}})
         return output or [{"type": "text", "text": {"content": ""}}]
+
+    @staticmethod
+    def _unescape_markdown(text: str) -> str:
+        return MARKDOWN_ESCAPE_PATTERN.sub(r"\1", text)
 
 
 class NotionDirectorySync:
